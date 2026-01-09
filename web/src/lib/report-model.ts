@@ -5,11 +5,15 @@ export type PackageReportParams = {
   name: string;
   version: string;
 };
+export type MetricTone = "default" | "success" | "danger" | "muted";
 
+export type MetricIconKey = "tag" | "bug" | "shield" | "gavel" | "category";
 export type MetricCardVM = {
   label: string;
   value: string;
   hint?: string;
+  icon: MetricIconKey;
+  tone?: MetricTone;
 };
 
 export type OverviewSectionVM = {

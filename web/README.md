@@ -1,36 +1,123 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SafeDep — Public Package Scan Report (SWE-FE Intern)
 
-## Getting Started
+Next.js 16 application that renders a public scan report for open-source package versions using SafeDep APIs (Insights + Malysis), matching the provided Figma design.
 
-First, run the development server:
+## Tech Stack
+
+- Next.js 16 (App Router)
+- TypeScript
+- Tailwind CSS + shadcn/ui
+- Next.js Server Actions (data fetch on server)
+- SafeDep APIs via ConnectRPC
+
+---
+
+## Local Setup
+
+### Prerequisites
+
+- Node.js 20+ recommended
+- npm (or your preferred package manager)
+
+### 1 Clone
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+git clone <YOUR_PUBLIC_REPO_URL>
+cd <YOUR_REPO_FOLDER>
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 2.Configure Buf npm registry (required)
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+This project uses SafeDep API client packages under the @buf scope, which are served from Buf’s registry (not npmjs).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Create `web/.npmrc` with the following content:
 
-## Learn More
+```bash
+@buf:registry=https://buf.build/gen/npm/v1
+```
 
-To learn more about Next.js, take a look at the following resources:
+### 3 Install dependencies
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+cd web
+npm install
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### 4. Add environment variables
 
-## Deploy on Vercel
+Create `web/.env.local`:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```bash
+SAFEDEP_API_KEY=your_api_key_here
+SAFEDEP_TENANT_ID=your-team-yourorg.safedep.io
+SAFEDEP_API_BASE_URL=https://api.safedep.io
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Getting Tenant ID + API Key
+
+Create a SafeDep account at app.safedep.io and generate an API key under Settings then API Keys, or
+
+Use CLI onboarding: vet cloud quickstart
+
+Run the app
+
+From the web/ directory:
+
+```bash
+
+ npm run dev
+```
+
+Open: [http://localhost:3000](http://localhost:3000)
+
+The home page includes clickable “Quick examples” that route to report pages.
+
+Usage
+Report Route
+
+The report page is available at:
+/p/{ecosystem}/{name}/{version}
+Examples:
+
+npm:
+
+/p/npm/express/4.10.5
+
+/p/npm/nextjs/15.5.4
+
+pypi:
+
+/p/pypi/requests/2.31.0
+
+maven (note the : in the name must be URL-encoded):
+
+/p/maven/org.springframework%3Aspring-core/5.3.30
+
+The home page generates correct encoded links automatically.
+Data Fetching Behavior
+
+The app fetches data on the server using SafeDep APIs:
+
+Insights: getPackageVersionInsight
+
+Malysis: queryPackageAnalysis
+
+If data is missing or an API call fails
+
+The app falls back to sample JSON responses located under:
+
+web/src/mocks/insights-sample.json
+
+web/src/mocks/malysis-sample.json
+
+This ensures the UI remains functional even when SafeDep has no data for a package/version.
+
+### Troubleshooting
+
+@buf/... install fails (404)
+
+Make sure web/.npmrc exists and contains:
+
+```bash
+@buf:registry=https://buf.build/gen/npm/v1
+```

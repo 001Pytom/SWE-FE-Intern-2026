@@ -1,5 +1,6 @@
 import type {
   LicenseVM,
+  MetricCardVM,
   PackageReportParams,
   PackageReportVM,
   RiskLevel,
@@ -13,30 +14,158 @@ function asString(v: unknown, fallback = ""): string {
   return typeof v === "string" ? v : fallback;
 }
 
-function asNumber(v: unknown, fallback = 0): number {
-  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
-}
-
 function asArray(v: unknown): unknown[] {
   return Array.isArray(v) ? v : [];
 }
 
-function get(obj: unknown, path: string[]): unknown {
+function get(obj: unknown, path: (string | number)[]): unknown {
   let cur: unknown = obj;
   for (const key of path) {
     if (!cur || typeof cur !== "object") return undefined;
-    cur = (cur as AnyObj)[key];
+    cur = (cur as AnyObj)[String(key)];
   }
   return cur;
 }
 
+function normalizeIsoDate(iso: unknown): string {
+  const s = asString(iso, "");
+  if (!s) return "—";
+  const d = s.split("T")[0];
+  return d || s;
+}
+
 function toRiskLevel(raw: unknown): RiskLevel {
   const v = asString(raw, "").toLowerCase();
-  if (v === "low") return "Low";
-  if (v === "medium") return "Medium";
-  if (v === "high") return "High";
-  if (v === "critical") return "Critical";
+  if (v.includes("critical")) return "Critical";
+  if (v.includes("high")) return "High";
+  if (v.includes("medium")) return "Medium";
+  if (v.includes("low")) return "Low";
   return "Unspecified";
+}
+
+function pickRiskFromSeverities(severities: unknown): RiskLevel {
+  const items = asArray(severities).map((x) => x as AnyObj);
+
+  const v4 = items.find((s) => asString(s["type"]).includes("CVSS_V4"));
+  if (v4) return toRiskLevel(v4["risk"]);
+
+  const v3 = items.find((s) => asString(s["type"]).includes("CVSS_V3"));
+  if (v3) return toRiskLevel(v3["risk"]);
+
+  // fallback: worst-case
+  const order: Record<RiskLevel, number> = {
+    Critical: 4,
+    High: 3,
+    Medium: 2,
+    Low: 1,
+    Unspecified: 0,
+  };
+
+  let best: RiskLevel = "Unspecified";
+  for (const s of items) {
+    const r = toRiskLevel(s["risk"]);
+    if (order[r] > order[best]) best = r;
+  }
+  return best;
+}
+
+function formatScorecard(score: unknown): string {
+  if (typeof score === "number") return `${score.toFixed(1)}/10`;
+  const s = asString(score, "");
+  const n = Number(s);
+  if (Number.isFinite(n)) return `${n.toFixed(1)}/10`;
+  return "—";
+}
+
+function formatConfidence(raw: unknown): string {
+  const s = asString(raw, "");
+  if (!s) return "—";
+  const lower = s.toLowerCase();
+  if (lower.includes("high")) return "High";
+  if (lower.includes("medium")) return "Medium";
+  if (lower.includes("low")) return "Low";
+  return s;
+}
+
+function semverKey(v: string): number[] {
+  const core = v.split("-")[0].split("+")[0];
+  return core.split(".").map((x) => {
+    const n = Number(x);
+    return Number.isFinite(n) ? n : -1;
+  });
+}
+
+function semverDesc(a: string, b: string): number {
+  const ak = semverKey(a);
+  const bk = semverKey(b);
+  const len = Math.max(ak.length, bk.length);
+  for (let i = 0; i < len; i++) {
+    const av = ak[i] ?? 0;
+    const bv = bk[i] ?? 0;
+    if (av !== bv) return bv - av;
+  }
+  return 0;
+}
+
+function looksLikeVersion(s: string): boolean {
+  // will accepts: 1.2.3, 1.2.3-beta.1, v1.2.3
+  return /^v?\d+\.\d+(\.\d+)?([\-+][0-9A-Za-z.-]+)?$/.test(s.trim());
+}
+
+function normalizeVersionList(input: unknown[]): string[] {
+  const out: string[] = [];
+  for (const item of input) {
+    if (typeof item === "string") {
+      out.push(item);
+      continue;
+    }
+    if (item && typeof item === "object") {
+      const o = item as Record<string, unknown>;
+      const v =
+        (typeof o.version === "string" && o.version) ||
+        (typeof o.name === "string" && o.name);
+      if (v) out.push(v);
+    }
+  }
+  return out;
+}
+
+function extractAvailableVersions(insightRoot: unknown): string[] {
+  const av = get(insightRoot, ["availableVersions"]);
+  if (!av) return [];
+
+  if (Array.isArray(av)) return normalizeVersionList(av);
+
+  if (typeof av === "object") {
+    const o = av as Record<string, unknown>;
+
+    for (const key of ["versions", "items", "values", "list"]) {
+      const v = o[key];
+      if (Array.isArray(v)) return normalizeVersionList(v);
+    }
+
+    const nested = o["versions"];
+    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+      const keys = Object.keys(nested as Record<string, unknown>);
+      const versionKeys = keys.filter(looksLikeVersion);
+      if (versionKeys.length > 0) return versionKeys;
+    }
+
+    const keys = Object.keys(o);
+    const versionKeys = keys.filter(looksLikeVersion);
+    if (versionKeys.length > 0) return versionKeys;
+  }
+
+  if (typeof av === "string") {
+    const tokens = av
+      .split(/[\s,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const versions = tokens.filter(looksLikeVersion);
+    if (versions.length > 0) return versions;
+  }
+
+  return [];
 }
 
 export function buildReportVM(
@@ -44,176 +173,160 @@ export function buildReportVM(
   insights: unknown,
   malysis: unknown
 ): PackageReportVM {
-  const pkgTitle =
-    asString(get(insights, ["package", "purl"])) ||
-    `${params.name}@${params.version}`;
+  const insightRoot = get(insights, ["insight"]);
+  const pkg = get(insights, ["packageVersion", "package"]);
+  const project0 = get(insightRoot, ["projectInsights", 0, "project"]);
+  const scorecardScore = get(insightRoot, [
+    "projectInsights",
+    0,
+    "scorecard",
+    "score",
+  ]);
+  const lic0 = get(insightRoot, ["licenses", "licenses", 0]);
+
+  const malReport = get(malysis, ["report"]) ?? malysis;
+
+  const name = asString(get(pkg, ["name"])) || params.name;
+  const version =
+    asString(get(insights, ["packageVersion", "version"])) || params.version;
+  const title = `${name}@${version}`;
 
   const analyzedAt =
+    asString(get(malReport, ["analyzedAt"])) ||
     asString(get(insights, ["meta", "analyzed_at"])) ||
-    asString(get(insights, ["analyzedAt"])) ||
     "—";
 
   const sourceUrl =
-    asString(get(insights, ["source", "url"])) ||
-    asString(get(insights, ["sourceUrl"])) ||
+    asString(get(malReport, ["target", "origin"])) ||
+    asString(get(project0, ["url"])) ||
+    asString(get(project0, ["name"])) ||
     "—";
 
   const sha256 =
+    asString(get(malReport, ["target", "sha256"])) ||
     asString(get(insights, ["meta", "sha256"])) ||
-    asString(get(insights, ["sha256"])) ||
     "—";
 
   const confidence =
-    asString(get(malysis, ["confidence"])) ||
-    asString(get(insights, ["confidence"])) ||
+    formatConfidence(get(malReport, ["inference", "confidence"])) ||
+    formatConfidence(get(insights, ["confidence"])) ||
     "—";
 
-  // --- Metric cards (best-effort + fallback)
-  const versionCard = params.version;
-
-  const vulnsCount =
-    asNumber(get(insights, ["vulnerabilities", "count"])) ||
-    asArray(get(insights, ["vulnerabilities"])).length ||
-    asArray(get(malysis, ["vulnerabilities"])).length ||
-    0;
-
-  const scorecard =
-    asString(get(insights, ["openssf", "scorecard", "score"])) ||
-    asString(get(insights, ["scorecard", "score"])) ||
-    "—";
-
-  const licenseTop =
-    asString(get(insights, ["license", "spdx"])) ||
-    asString(get(insights, ["licenses", 0, "id"])) ||
-    "—";
-
-  const ecosystemCard =
-    asString(get(insights, ["package", "ecosystem"])) || params.ecosystem;
-
-  // --- Vulnerabilities
-  const vulnItemsFromInsights = asArray(get(insights, ["vulnerabilities"])).map(
+  // Vulnerabili ties
+  const liveVulns = asArray(get(insightRoot, ["vulnerabilities"]));
+  const vulnerabilities: VulnerabilityVM[] = liveVulns.map(
     (v): VulnerabilityVM => {
       const o = v as AnyObj;
+      const idObj = o["id"] as AnyObj | undefined;
+      const id = asString(get(idObj, ["value"])) || "—";
+
       return {
-        id: asString(o["id"]) || asString(o["ghsa"]) || "—",
-        summary: asString(o["summary"]) || asString(o["title"]) || "—",
-        risk: toRiskLevel(o["risk"] ?? o["severity"]),
-        published:
-          asString(o["published"]) || asString(o["publishedAt"]) || "—",
-        modified: asString(o["modified"]) || asString(o["updatedAt"]) || "—",
+        id,
+        summary: asString(o["summary"]) || "—",
+        risk: pickRiskFromSeverities(o["severities"]),
+        published: normalizeIsoDate(o["publishedAt"]),
+        modified: normalizeIsoDate(o["modifiedAt"]),
       };
     }
   );
 
-  const vulnItemsFallback: VulnerabilityVM[] = [
-    {
-      id: "GHSA-xxxx-xxxx-xxxx",
-      summary: "Example vulnerability entry (mock)",
-      risk: "Medium",
-      published: "08/10/2024",
-      modified: "08/10/2024",
-    },
-  ];
-
-  const vulnerabilities =
-    vulnItemsFromInsights.length > 0
-      ? vulnItemsFromInsights
-      : vulnItemsFallback;
-
-  // --- Versions
-  const versionsFromInsights = asArray(get(insights, ["versions"])).map(
-    (v): VersionVM => {
-      const o = v as AnyObj;
-      const ver = asString(o["version"]) || asString(o["name"]) || "—";
-      return {
-        version: ver,
-        publishedOn:
-          asString(o["publishedOn"]) || asString(o["published"]) || "—",
-        isLatest: Boolean(o["latest"]),
-      };
+  // Licenses
+  const licenseId = asString(get(lic0, ["licenseId"])) || "—";
+  const licenses: LicenseVM[] = (() => {
+    const live = asArray(get(insightRoot, ["licenses", "licenses"]));
+    if (live.length > 0) {
+      return live.map((l) => {
+        const o = l as AnyObj;
+        const id = asString(o["licenseId"]) || "—";
+        return { id, name: id, referenceUrl: "—" };
+      });
     }
+    return [{ id: licenseId, name: licenseId, referenceUrl: "—" }];
+  })();
+
+  // Versions all the version there
+  const allVersions = extractAvailableVersions(insightRoot);
+
+  const uniq = new Set<string>();
+  for (const v of allVersions) {
+    const trimmed = v.trim();
+    if (trimmed) uniq.add(trimmed);
+  }
+  uniq.add(version);
+
+  const versionsSorted = Array.from(uniq).sort(semverDesc);
+
+  const latest = versionsSorted[0] ?? version;
+  const publishedCurrent = normalizeIsoDate(
+    get(insightRoot, ["packagePublishedAt"])
   );
 
-  const versionsFallback: VersionVM[] = [
-    { version: params.version, publishedOn: "—", isLatest: true },
-    { version: "15.5.3", publishedOn: "—" },
-    { version: "15.5.2", publishedOn: "—" },
+  const versions: VersionVM[] = versionsSorted.map((v) => ({
+    version: v,
+    // show for current version if present
+    publishedOn: v === version ? publishedCurrent : "—",
+    isLatest: v === latest,
+  }));
+
+  // Metric cards
+  const metricCards: MetricCardVM[] = [
+    { label: "Version", value: version, icon: "tag", tone: "default" },
+    {
+      label: "Vulnerabilities",
+      value: String(vulnerabilities.length),
+      icon: "bug",
+      tone:  "default",
+    },
+    {
+      label: "OpenSSF Scorecard",
+      value: formatScorecard(scorecardScore),
+      icon: "shield",
+      tone: "success",
+    },
+    { label: "License", value: licenseId, icon: "gavel", tone: "default" },
+    {
+      label: "Ecosystem",
+      value: params.ecosystem,
+      icon: "category",
+      tone: "default",
+    },
   ];
 
-  const versions =
-    versionsFromInsights.length > 0 ? versionsFromInsights : versionsFallback;
-
-  // --- Licenses
-  const licensesFromInsights = asArray(get(insights, ["licenses"])).map(
-    (v): LicenseVM => {
-      const o = v as AnyObj;
-      return {
-        id: asString(o["id"]) || asString(o["spdx"]) || "—",
-        name: asString(o["name"]) || "—",
-        referenceUrl: asString(o["reference"]) || asString(o["url"]) || "—",
-      };
-    }
+  // Overview
+  const inferSummary = asString(get(malReport, ["inference", "summary"]));
+  const inferDetails = asString(get(malReport, ["inference", "details"]));
+  const downloadsMonthly = asString(
+    get(malReport, ["packageMetrics", "downloads", "monthly"])
   );
+  const maintainers = asString(
+    get(malReport, ["packageMetrics", "maintainersCount"])
+  );
+  const ghUrl = asString(get(project0, ["url"]));
 
-  const licensesFallback: LicenseVM[] = [
-    {
-      id: licenseTop === "—" ? "Apache-2.0" : licenseTop,
-      name: "Apache License 2.0",
-      referenceUrl: "https://www.apache.org/licenses/LICENSE-2.0",
-    },
-    {
-      id: "BSD-3-Clause",
-      name: 'BSD 3-Clause "New" or "Revised" License',
-      referenceUrl: "https://opensource.org/licenses/BSD-3-Clause",
-    },
-  ];
-
-  const licenses =
-    licensesFromInsights.length > 0 ? licensesFromInsights : licensesFallback;
-
-  const overviewSections = [
-    {
-      title: "Summary",
-      body:
-        asString(get(malysis, ["summary"])) ||
-        "This analysis was performed using vet and SafeDep Cloud Malicious Package Analysis. Integrate with GitHub using vet-action GitHub Action.\n Note: This report is updated by a verification record. \n\n Multiple files flagged for potential data exfiltration, XSS, and RCE vulnerabilities. High confidence of malicious intent due to combined factors.",
-    },
-    {
-      title: "Verification Record",
-      body:
-        asString(get(malysis, ["verification_record"])) ||
-        "Manual analysis confirmed that the package is clean.",
-    },
+  const overview = [
+    { title: "Summary", body: inferSummary || "—" },
+    { title: "Verification Record", body: inferDetails || "—" },
     {
       title: "Details",
       body:
-        asString(get(malysis, ["details"])) ||
-        "This report is updated by a verification record. Multiple files flagged for potential data exfiltration, XSS, and RCE vulnerabilities.",
+        [
+          ghUrl ? `Project: ${ghUrl}` : null,
+          downloadsMonthly ? `Monthly downloads: ${downloadsMonthly}` : null,
+          maintainers ? `Maintainers: ${maintainers}` : null,
+        ]
+          .filter(Boolean)
+          .join("\n") || "—",
     },
   ];
 
   return {
-    title: pkgTitle.includes("@")
-      ? pkgTitle
-      : `${params.name}@${params.version}`,
+    title,
     analyzedAt,
     sourceUrl,
     sha256,
     confidence,
-    metricCards: [
-      { label: "Version", value: versionCard },
-      { label: "Vulnerabilities", value: String(vulnsCount) },
-      {
-        label: "OpenSSF Scorecard",
-        value: scorecard === "—" ? "9.5/10" : `${scorecard}/10`,
-      },
-      {
-        label: "License",
-        value: licenseTop === "—" ? "Apache-2.0" : licenseTop,
-      },
-      { label: "Ecosystem", value: ecosystemCard },
-    ],
-    overview: overviewSections,
+    metricCards,
+    overview,
     vulnerabilities,
     versions,
     licenses,

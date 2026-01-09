@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { GithubIcon } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import GitHubIcon from "@mui/icons-material/GitHub";
 
 export function TopBar() {
   return (
@@ -20,12 +20,8 @@ export function TopBar() {
         className="h-9 bg-primary-h text-white rounded-md font-inter-tight text-sm font-medium"
         variant="outline"
       >
-        <GithubIcon size={16} />
-        <Link
-          href="https://github.com/safedepio/safedep"
-          target="_blank"
-          rel="noreferrer"
-        >
+        <GitHubIcon sx={{ fontSize: 16 }} />
+        <Link href="https://github.com/" target="_blank" rel="noreferrer">
           Install GitHub App
         </Link>
       </Button>

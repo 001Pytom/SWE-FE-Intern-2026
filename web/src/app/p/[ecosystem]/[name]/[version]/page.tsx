@@ -9,6 +9,9 @@ import { VersionsTable } from "@/components/package/versions-table";
 import { LicensesTable } from "@/components/package/licenses-table";
 import type { PackageReportParams } from "@/lib/report-model";
 
+export const runtime = "nodejs";
+export const revalidate = 60;
+
 export default async function PackagePage({
   params,
 }: {
@@ -70,13 +73,19 @@ export default async function PackagePage({
 
                 <div className={`bg-white w-full min-h-[70vh] `}>
                   {/*   ${"px-48 py-12"}  */}
-                  <TabsContent value="overview" className=" space-y-6 h-full px-48 py-12">
+                  <TabsContent
+                    value="overview"
+                    className=" space-y-6 h-full px-48 py-12"
+                  >
                     {report.overview.map((s) => (
                       <Section key={s.title} section={s} />
                     ))}
                   </TabsContent>
 
-                  <TabsContent value="vulnerabilities" className="h-full  overflow-auto">
+                  <TabsContent
+                    value="vulnerabilities"
+                    className="h-full  overflow-auto"
+                  >
                     <VulnerabilitiesTable items={report.vulnerabilities} />
                   </TabsContent>
 
