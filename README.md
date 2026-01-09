@@ -1,63 +1,139 @@
-# Insights all Along!
+# SafeDep — Public Package Scan Report (SWE-FE Intern)
 
-Any modern software written today depends on code from open source ecosystems.
-In fact, Linux Foundation has estimated that 70-90% of the code in any modern
-software is from open sources in form of libraries, frameworks, and tools. Have
-you ever wondered whats inside these libraries?
+Next.js 16 application that renders a public scan report for open-source package versions using SafeDep APIs (Insights + Malysis), matching the provided Figma design.
 
-## Problem
+## Tech Stack
 
-Build a [Nextjs 16](https://nextjs.org/blog/next-16) application that implements the user interface
-as per the design in [this Figma Project](https://www.figma.com/design/25zhLiAxtNfTDc0e9pIzHr/SafeDep-Internship-Task?node-id=1-447).
+- Next.js 16 (App Router)
+- TypeScript
+- Tailwind CSS + shadcn/ui
+- Next.js Server Actions (data fetch on server)
+- SafeDep APIs via ConnectRPC
 
-The application should show details about an Open Source package at URL:
+---
 
-- `https://localhost:3000/p/{ecosystem}/{name}/{version}`
-- Example URL: `https://localhost:3000/p/npm/nextjs/15.5.4`
+## Local Setup
 
-The application must use:
+### Prerequisites
 
-- Nextjs 16.x
-- Nextjs Server Actions (for fetching data about open source packages)
-- Typescript
-- Tailwind CSS
-- Shadcn UI
+- Node.js 20+ recommended
+- npm (or your preferred package manager)
 
-For fetching data about open source packages, you will need to access SafeDep API. 
-Sign-up for a free account at [app.safedep.io](https://app.safedep.io) to get an API key (refer to `Settings > API Keys`)
+### 1 Clone
 
-- Tenant ID (format: `<team>-<org>.safedep.io`)
-- API Key
+```bash
+git clone <YOUR_PUBLIC_REPO_URL>
+cd <YOUR_REPO_FOLDER>
+```
 
-**Note:** Alternatively, you can sign-up using [vet](https://github.com/safedep/vet) from CLI by running `vet cloud quickstart` to obtain your `TenantID` and `API Key`.
+### 2.Configure Buf npm registry (required)
 
-Using `TenantID` and `API Key`, you can access SafeDep API to fetch the required data
-about open source packages.
+This project uses SafeDep API client packages under the @buf scope, which are served from Buf’s registry (not npmjs).
 
-For your reference:
+Create `web/.npmrc` with the following content:
 
-- See [insights-client](./insights-client), a Typescript example of how to use Insights API
-- See [malysis-client](./malysis-client/), a Typescript example of how to use Malysis API
-- See [insights-sample.json](./insights-sample.json) for an example response from Insights API, useful for mocking
-- See [malysis-sample.json](./malysis-sample.json) for an example response from Malysis API, useful for mocking
+```bash
+@buf:registry=https://buf.build/gen/npm/v1
+```
 
-**Note:** The data may not be available for all packages. Handle the error gracefully by displaying an appropriate error message.
+### 3 Install dependencies
 
-### Submission Instructions
+```bash
+cd web
+npm install
+```
 
-Follow the instructions below to submit your solution:
+### 4. Add environment variables
 
-1. Create a public GitHub repository
-2. Add the code implementing your solution to the repository
-3. Share the repository URL with `jobs@safedep.io` with subject `[SWE-FE-Intern-2026]: Your Name`
+Create `web/.env.local`:
 
-**IMPORTANT:** Your repository should include a README.md file with the instructions to run the application.
+```bash
+SAFEDEP_API_KEY=your_api_key_here
+SAFEDEP_TENANT_ID=your-team-yourorg.safedep.io
+SAFEDEP_API_BASE_URL=https://api.safedep.io
+```
 
-## Questions?
+Getting Tenant ID + API Key
 
-Send email to `job@safedep.io`
+Create a SafeDep account at app.safedep.io and generate an API key under Settings then API Keys, or
 
-## Troubleshooting
+Use CLI onboarding: vet cloud quickstart
 
-For any issue with [SafeDep API](https://docs.safedep.io/),
-please reach out to `jobs@safedep.io` with the subject `[SafeDep API Issue]`.
+Run the app From the web/ directory:
+
+```bash
+
+ npm run dev
+```
+
+Open: [http://localhost:3000](http://localhost:3000)
+
+The home page includes clickable “Quick examples” that route to report pages.
+
+### Usage
+
+Report Route
+
+The report page is available at:
+`/p/{ecosystem}/{name}/{version}`
+Examples:
+
+```bash
+npm:
+
+/p/npm/express/4.10.5
+
+/p/npm/nextjs/15.5.4
+
+pypi:
+
+/p/pypi/requests/2.31.0
+
+maven (note the : in the name must be URL-encoded):
+
+/p/maven/org.springframework%3Aspring-core/5.3.30
+```
+
+The home page generates correct encoded links automatically.
+
+### Data Fetching Behavior
+
+The app fetches data on the server using SafeDep APIs:
+
+Insights: `getPackageVersionInsight`
+
+Malysis: `queryPackageAnalysis`
+
+If data is missing or an API call fails
+
+The app falls back to sample JSON responses located under:
+
+```bash
+
+web/src/mocks/insights-sample.json
+
+web/src/mocks/malysis-sample.json
+```
+
+This ensures the UI remains functional even when SafeDep has no data for a package/version.
+
+### Troubleshooting
+
+@buf/... install fails (404)
+Make sure web/.npmrc exists and contains:
+
+```bash
+@buf:registry=https://buf.build/gen/npm/v1
+```
+
+**PostCSS/Tailwind errors**
+
+If you see “Malformed PostCSS Configuration” or “unknown PostCSS plugin”, ensure web/postcss.config.mjs is:
+
+```js
+export default {
+  plugins: {
+    "@tailwindcss/postcss": {},
+  },
+};
+```

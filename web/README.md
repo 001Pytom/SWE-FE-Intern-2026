@@ -59,9 +59,7 @@ Create a SafeDep account at app.safedep.io and generate an API key under Setting
 
 Use CLI onboarding: vet cloud quickstart
 
-Run the app
-
-From the web/ directory:
+Run the app From the web/ directory:
 
 ```bash
 
@@ -72,13 +70,15 @@ Open: [http://localhost:3000](http://localhost:3000)
 
 The home page includes clickable “Quick examples” that route to report pages.
 
-Usage
+### Usage
+
 Report Route
 
 The report page is available at:
-/p/{ecosystem}/{name}/{version}
+`/p/{ecosystem}/{name}/{version}`
 Examples:
 
+```bash
 npm:
 
 /p/npm/express/4.10.5
@@ -92,32 +92,48 @@ pypi:
 maven (note the : in the name must be URL-encoded):
 
 /p/maven/org.springframework%3Aspring-core/5.3.30
+```
 
 The home page generates correct encoded links automatically.
-Data Fetching Behavior
+
+### Data Fetching Behavior
 
 The app fetches data on the server using SafeDep APIs:
 
-Insights: getPackageVersionInsight
+Insights: `getPackageVersionInsight`
 
-Malysis: queryPackageAnalysis
+Malysis: `queryPackageAnalysis`
 
 If data is missing or an API call fails
 
 The app falls back to sample JSON responses located under:
 
+```bash
+
 web/src/mocks/insights-sample.json
 
 web/src/mocks/malysis-sample.json
+```
 
 This ensures the UI remains functional even when SafeDep has no data for a package/version.
 
 ### Troubleshooting
 
 @buf/... install fails (404)
-
 Make sure web/.npmrc exists and contains:
 
 ```bash
 @buf:registry=https://buf.build/gen/npm/v1
+```
+
+**PostCSS/Tailwind errors**
+
+If you see “Malformed PostCSS Configuration” or “unknown PostCSS plugin”, ensure web/postcss.config.mjs is:
+
+```js
+export default {
+  plugins: {
+    "@tailwindcss/postcss": {},
+  },
+};
 ```
